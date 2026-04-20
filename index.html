@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="uk">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Виробничий сканер</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: Arial, sans-serif; background: #f0f0f0; }
+        .screen { display: none; padding: 20px; min-height: 100vh; }
+        .screen.active { display: flex; flex-direction: column; gap: 16px; }
+        .card { background: white; border-radius: 12px; padding: 20px; box-shadow: 0 2px 8px rgba(0,0,0,0.1); }
+        h1 { font-size: 22px; color: #1F4E79; text-align: center; }
+        h2 { font-size: 18px; color: #2E75B6; }
+        .status { font-size: 14px; color: #666; text-align: center; }
+        .status.ok { color: #27ae60; font-weight: bold; }
+        .status.error { color: #e74c3c; font-weight: bold; }
+        input, select { width: 100%; padding: 12px; border: 1px solid #ddd; border-radius: 8px; font-size: 16px; margin-top: 8px; }
+        button { width: 100%; padding: 14px; border: none; border-radius: 8px; font-size: 16px; font-weight: bold; cursor: pointer; }
+        .btn-primary { background: #2E75B6; color: white; }
+        .btn-success { background: #27ae60; color: white; }
+        .btn-danger { background: #e74c3c; color: white; }
+        .btn-secondary { background: #95a5a6; color: white; }
+        #reader { width: 100%; border-radius: 8px; overflow: hidden; }
+        .counter { font-size: 32px; font-weight: bold; color: #1F4E79; text-align: center; }
+        .serial-list { max-height: 200px; overflow-y: auto; }
+        .serial-item { padding: 8px; border-bottom: 1px solid #eee; font-size: 14px; display: flex; justify-content: space-between; }
+        .serial-item.ok { color: #27ae60; }
+        .serial-item.fail { color: #e74c3c; }
+        .timer { font-size: 24px; font-weight: bold; color: #2E75B6; text-align: center; }
+        .field-group { display: flex; flex-direction: column; gap: 8px; }
+        label { font-size: 14px; color: #333; font-weight: bold; }
+    </style>
+</head>
+<body>
+
+<!-- ЕКРАН 0: НАЛАШТУВАННЯ -->
+<div class="screen active" id="screen-settings">
+    <div class="card">
+        <h1>⚙️ Налаштування</h1>
+    </div>
+    <div class="card">
+        <h2>Підключення до Odoo</h2>
+        <label>URL сервера</label>
+        <input type="text" id="odoo-url" placeholder="https://your-company.odoo.com">
+        <label>База даних</label>
+        <input type="text" id="odoo-db" placeholder="your-database">
+        <label>API ключ</label>
+        <input type="password" id="odoo-key" placeholder="Ваш API ключ">
+        <label>Логін (email)</label>
+        <input type="text" id="odoo-login" placeholder="admin@company.com">
+    </div>
+    <button class="btn-primary" onclick="saveSettings()">Зберегти та підключитись</button>
+    <div id="settings-status" class="status"></div>
+</div>
+
+<!-- ЕКРАН 1: СКАНУВАННЯ БЕЙДЖА -->
+<div class="screen" id="screen-badge">
+    <div class="card">
+        <h1>👤 Скануйте ваш бейдж</h1>
+        <p class="status">Наведіть камеру на штрихкод бейджа</p>
+    </div>
+    <div class="card">
+        <div id="reader-badge"></div>
+    </div>
+    <div id="badge-status" class="status"></div>
+</div>
+
+<!-- ЕКРАН 2: СКАНУВАННЯ ОПЕРАЦІЇ -->
+<div class="screen" id="screen-operation">
+    <div class="card">
+        <h1>🔧 Скануйте операцію</h1>
+        <div id="employee-display" class="status ok"></div>
+    </div>
+    <div class="card">
+        <div id="reader-operation"></div>
+    </div>
+    <div id="operation-status" class="status"></div>
+</div>
+
+<!-- ЕКРАН 3: СКАНУВАННЯ СЕРІЙНИКІВ -->
+<div class="screen" id="screen-scanning">
+    <div class="card">
+        <h1>📦 Сканування</h1>
+        <div id="session-info" class="status ok"></div>
+        <div class="timer" id="timer-display">00:00:00</div>
+    </div>
+    <div class="card">
+        <div id="reader-serial"></div>
+    </div>
+    <div class="card">
+        <p class="status">Відскановано:</p>
+        <div class="counter" id="scanned-count">0</div>
+        <div class="serial-list" id="serial-list"></div>
+    </div>
+    <button class="btn-danger" onclick="finishSession()">🏁 Завершити зміну</button>
+</div>
+
+<!-- ЕКРАН 4: ФОРМА ЯКОСТІ -->
+<div class="screen" id="screen-quality">
+    <div class="card">
+        <h1>✅ Контроль якості</h1>
+        <div id="current-serial-display" class="status ok"></div>
+    </div>
+    <div class="card" id="quality-form-container">
+        <!-- поля якості підставляються динамічно -->
+    </div>
+    <button class="btn-success" onclick="saveQuality()">✅ Підтвердити</button>
+    <button class="btn-secondary" onclick="skipQuality()">Пропустити</button>
+</div>
+
+<!-- ЕКРАН 5: ЗАВЕРШЕННЯ -->
+<div class="screen" id="screen-finish">
+    <div class="card">
+        <h1>🎉 Зміна завершена</h1>
+        <div id="finish-summary"></div>
+    </div>
+    <div id="finish-status" class="status"></div>
+    <button class="btn-primary" onclick="newSession()">🔄 Нова зміна</button>
+</div>
+
+<script>
+// ============================================
+// КОНФІГУРАЦІЯ
+// ============================================
+let CONFIG = {
+    url: '',
+    db: '',
+    key: '',
+    login: '',
+    uid: null
+};
+
+// Поля якості по операціях
+const QUALITY_FIELDS = {
+    'default': [
+        { name: 'x_workcenter', label: 'Станок', type: 'text' },
+        { name: 'x_length', label: 'Довжина намотки (м)', type: 'number' }
+    ],
+    'op1': [
+        { name: 'x_workcenter', label: 'Станок', type: 'text' },
+        { name: 'x_winding_length', label: 'Довжина намотки (м)', type: 'number' }
+    ],
+    'op2': [
+        { name: 'x_reflecto_length', label: 'Довжина по рефлектометру (м)', type: 'number' },
+        { name: 'x_loss_1310', label: 'Втрати 1310 нм (дБ)', type: 'number' },
+        { name: 'x_loss_1550', label: 'Втрати 1550 нм (дБ)', type: 'number' },
+        { name: 'x_loss_module', label: 'Втрати модуль (дБ)', type: 'number' }
+    ],
+    'op3': [
+        { name: 'x_total_loss', label: 'Загальні втрати (дБ)', type: 'number' },
+        { name: 'x_weight', label: 'Вага (г)', type: 'number' }
+    ]
+};
+
+// ============================================
+// СТАН СЕСІЇ
+// ============================================
+let SESSION = {
+    employee: null,
+    operation: null,
+    workcenter: null,
+    startTime: null,
+    scannedSerials: [],
+    qualityData: {},
+    timerInterval: null
+};
+
+let scanners = {};
+
+// ============================================
+// НАЛАШТУВАННЯ
+// ============================================
+function saveSettings() {
+    CONFIG.url = document.getElementById('odoo-url').value.trim().replace(/\/$/, '');
+    CONFIG.db = document.getElementById('odoo-db').value.trim();
+    CONFIG.key = document.getElementById('odoo-key').value.trim();
+    CONFIG.login = document.getElementById('odoo-login').value.trim();
+    
+    localStorage.setItem('odoo_config', JSON.stringify(CONFIG));
+    
+    document.getElementById('settings-status').textContent = 'Підключення...';
+    
+    authenticate().then(uid => {
+        if (uid) {
+            CONFIG.uid = uid;
+            document.getElementById('settings-status').className = 'status ok';
+            document.getElementById('settings-status').textContent = '✅ Підключено успішно!';
+            setTimeout(() => showScreen('badge'), 1000);
+        } else {
+            document.getElementById('settings-status').className = 'status error';
+            document.getElementById('settings-status').textContent = '❌ Помилка підключення. Перевірте дані.';
+        }
+    });
+}
+
+// ============================================
+// ODOO API
+// ============================================
+async function odooCall(model, method, args, kwargs = {}) {
+    const response = await fetch(`${CONFIG.url}/web/dataset/call_kw`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            jsonrpc: '2.0',
+            method: 'call',
+            params: {
+                model,
+                method,
+                args,
+                kwargs: { context: {}, ...kwargs }
+            }
+        })
+    });
+    const data = await response.json();
+    return data.result;
+}
+
+async function authenticate() {
+    try {
+        const response = await fetch(`${CONFIG.url}/web/session/authenticate`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                jsonrpc: '2.0',
+                method: 'call',
+                params: {
+                    db: CONFIG.db,
+                    login: CONFIG.login,
+                    password: CONFIG.key
+                }
+            })
+        });
+        const data = await response.json();
+        return data.result?.uid || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+async function findEmployee(badgeCode) {
+    const result = await odooCall('hr.employee', 'search_read',
+        [[['barcode', '=', badgeCode]]],
+        { fields: ['id', 'name'], limit: 1 }
+    );
+    return result?.[0] || null;
+}
+
+async function findWorkcenter(barcode) {
+    const result = await odooCall('mrp.workcenter', 'search_read',
+        [[['barcode', '=', barcode]]],
+        { fields: ['id', 'name'], limit: 1 }
+    );
+    return result?.[0] || null;
+}
+
+async function findSerial(barcode) {
+    const result = await odooCall('stock.lot', 'search_read',
+        [[['name', '=', barcode]]],
+        { fields: ['id', 'name', 'product_id'], limit: 1 }
+    );
+    return result?.[0] || null;
+}
+
+async function createProduction(serialIds, productId) {
+    const moId = await odooCall('mrp.production', 'create', [{
+        product_id: productId,
+        product_qty: serialIds.length,
+        lot_producing_id: serialIds[0],
+    }]);
+    return moId;
+}
+
+async function createQualityCheck(serialId, productId, employeeId, qualityValues) {
+    const checkId = await odooCall('quality.check', 'create', [{
+        lot_id: serialId,
+        product_id: productId,
+        employee_id: employeeId,
+        ...qualityValues
+    }]);
+    return checkId;
+}
+
+// ============================================
+// НАВІГАЦІЯ МІЖ ЕКРАНАМИ
+// ============================================
+function showScreen(name) {
+    document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+    document.getElementById(`screen-${name}`).classList.add('active');
+}
+
+// ============================================
+// СКАНЕР
+// ============================================
+function startScanner(elementId, onSuccess) {
+    if (scanners[elementId]) {
+        scanners[elementId].clear();
+    }
+    
+    const scanner = new Html5Qrcode(elementId);
+    scanners[elementId] = scanner;
+    
+    scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 250, height: 150 } },
+        (decodedText) => {
+            scanner.pause();
+            onSuccess(decodedText);
+        },
+        () => {}
+    ).catch(err => console.log(err));
+}
+
+function stopScanner(elementId) {
+    if (scanners[elementId]) {
+        scanners[elementId].stop().catch(() => {});
+        delete scanners[elementId];
+    }
+}
+
+// ============================================
+// ЕКРАН 1: БЕЙДЖ
+// ============================================
+function initBadgeScreen() {
+    startScanner('reader-badge', async (code) => {
+        document.getElementById('badge-status').textContent = 'Пошук працівника...';
+        
+        const employee = await findEmployee(code);
+        if (employee) {
+            SESSION.employee = employee;
+            document.getElementById('badge-status').className = 'status ok';
+            document.getElementById('badge-status').textContent = `✅ ${employee.name}`;
+            
+            stopScanner('reader-badge');
+            setTimeout(() => {
+                document.getElementById('employee-display').textContent = `👤 ${employee.name}`;
+                showScreen('operation');
+                initOperationScreen();
+            }, 1000);
+        } else {
+            document.getElementById('badge-status').className = 'status error';
+            document.getElementById('badge-status').textContent = '❌ Працівника не знайдено';
+            setTimeout(() => scanners['reader-badge']?.resume(), 2000);
+        }
+    });
+}
+
+// ============================================
+// ЕКРАН 2: ОПЕРАЦІЯ
+// ============================================
+function initOperationScreen() {
+    startScanner('reader-operation', async (code) => {
+        document.getElementById('operation-status').textContent = 'Пошук операції...';
+        
+        const wc = await findWorkcenter(code);
+        if (wc) {
+            SESSION.workcenter = wc;
+            SESSION.startTime = new Date();
+            
+            document.getElementById('operation-status').className = 'status ok';
+            document.getElementById('operation-status').textContent = `✅ ${wc.name}`;
+            
+            stopScanner('reader-operation');
+            setTimeout(() => {
+                document.getElementById('session-info').textContent = 
+                    `👤 ${SESSION.employee.name} | 🔧 ${SESSION.workcenter.name}`;
+                showScreen('scanning');
+                startTimer();
+                initScanningScreen();
+            }, 1000);
+        } else {
+            document.getElementById('operation-status').className = 'status error';
+            document.getElementById('operation-status').textContent = '❌ Операцію не знайдено';
+            setTimeout(() => scanners['reader-operation']?.resume(), 2000);
+        }
+    });
+}
+
+// ============================================
+// ТАЙМЕР
+// ============================================
+function startTimer() {
+    SESSION.timerInterval = setInterval(() => {
+        const elapsed = Math.floor((new Date() - SESSION.startTime) / 1000);
+        const h = Math.floor(elapsed / 3600).toString().padStart(2, '0');
+        const m = Math.floor((elapsed % 3600) / 60).toString().padStart(2, '0');
+        const s = (elapsed % 60).toString().padStart(2, '0');
+        document.getElementById('timer-display').textContent = `${h}:${m}:${s}`;
+    }, 1000);
+}
+
+// ============================================
+// ЕКРАН 3: СКАНУВАННЯ СЕРІЙНИКІВ
+// ============================================
+function initScanningScreen() {
+    startScanner('reader-serial', async (code) => {
+        const serial = await findSerial(code);
+        
+        if (serial) {
+            if (SESSION.scannedSerials.find(s => s.id === serial.id)) {
+                document.getElementById('serial-list').insertAdjacentHTML('afterbegin',
+                    `<div class="serial-item fail">⚠️ ${serial.name} — вже відскановано</div>`
+                );
+                setTimeout(() => scanners['reader-serial']?.resume(), 1500);
+                return;
+            }
+            
+            SESSION.scannedSerials.push(serial);
+            document.getElementById('scanned-count').textContent = SESSION.scannedSerials.length;
+            document.getElementById('serial-list').insertAdjacentHTML('afterbegin',
+                `<div class="serial-item ok">✅ ${serial.name}</div>`
+            );
+            
+            stopScanner('reader-serial');
+            showQualityForm(serial);
+        } else {
+            document.getElementById('serial-list').insertAdjacentHTML('afterbegin',
+                `<div class="serial-item fail">❌ ${code} — не знайдено</div>`
+            );
+            setTimeout(() => scanners['reader-serial']?.resume(), 1500);
+        }
+    });
+}
+
+// ============================================
+// ЕКРАН 4: ФОРМА ЯКОСТІ
+// ============================================
+function showQualityForm(serial) {
+    document.getElementById('current-serial-display').textContent = `📦 Серійник: ${serial.name}`;
+    
+    const wcName = SESSION.workcenter.name.toLowerCase();
+    let fields = QUALITY_FIELDS.default;
+    
+    if (wcName.includes('op1') || wcName.includes('намот')) fields = QUALITY_FIELDS.op1;
+    else if (wcName.includes('op2') || wcName.includes('рефлект') || wcName.includes('вимір')) fields = QUALITY_FIELDS.op2;
+    else if (wcName.includes('op3') || wcName.includes('фінал') || wcName.includes('контрол')) fields = QUALITY_FIELDS.op3;
+    
+    let html = '<div class="field-group">';
+    fields.forEach(f => {
+        html += `
+            <label>${f.label}</label>
+            <input type="${f.type}" id="qf-${f.name}" placeholder="${f.label}" step="0.01">
+        `;
+    });
+    html += '</div>';
+    
+    document.getElementById('quality-form-container').innerHTML = html;
+    document.getElementById('quality-form-container').dataset.serial = JSON.stringify(serial);
+    document.getElementById('quality-form-container').dataset.fields = JSON.stringify(fields);
+    
+    showScreen('quality');
+}
+
+function saveQuality() {
+    const serial = JSON.parse(document.getElementById('quality-form-container').dataset.serial);
+    const fields = JSON.parse(document.getElementById('quality-form-container').dataset.fields);
+    
+    const values = {};
+    fields.forEach(f => {
+        const val = document.getElementById(`qf-${f.name}`).value;
+        if (val) values[f.name] = f.type === 'number' ? parseFloat(val) : val;
+    });
+    
+    SESSION.qualityData[serial.id] = { serial, values };
+    
+    showScreen('scanning');
+    setTimeout(() => initScanningScreen(), 300);
+}
+
+function skipQuality() {
+    const serial = JSON.parse(document.getElementById('quality-form-container').dataset.serial);
+    SESSION.qualityData[serial.id] = { serial, values: {} };
+    showScreen('scanning');
+    setTimeout(() => initScanningScreen(), 300);
+}
+
+// ============================================
+// ЗАВЕРШЕННЯ СЕСІЇ
+// ============================================
+async function finishSession() {
+    if (SESSION.scannedSerials.length === 0) {
+        alert('Не відскановано жодного серійника');
+        return;
+    }
+    
+    clearInterval(SESSION.timerInterval);
+    stopScanner('reader-serial');
+    
+    const endTime = new Date();
+    const duration = Math.floor((endTime - SESSION.startTime) / 60000);
+    
+    document.getElementById('finish-status').textContent = 'Збереження в Odoo...';
+    showScreen('finish');
+    
+    try {
+        const productId = SESSION.scannedSerials[0].product_id[0];
+        
+        // Створити 1 MO
+        const moId = await odooCall('mrp.production', 'create', [{
+            product_id: productId,
+            product_qty: SESSION.scannedSerials.length,
+            workcenter_id: SESSION.workcenter.id,
+            date_start: SESSION.startTime.toISOString(),
+            date_finished: endTime.toISOString(),
+        }]);
+        
+        // Внести виконавця і час в слідкування за часом
+        await odooCall('mrp.workcenter.productivity', 'create', [{
+            production_id: moId,
+            workcenter_id: SESSION.workcenter.id,
+            employee_id: SESSION.employee.id,
+            date_start: SESSION.startTime.toISOString(),
+            date_end: endTime.toISOString(),
+            duration: duration,
+            loss_id: 1
+        }]);
+        
+        // Створити Quality Checks
+        for (const serialId in SESSION.qualityData) {
+            const { serial, values } = SESSION.qualityData[serialId];
+            await odooCall('quality.check', 'create', [{
+                lot_id: serial.id,
+                product_id: productId,
+                production_id: moId,
+                workcenter_id: SESSION.workcenter.id,
+                ...values
+            }]);
+        }
+        
+        document.getElementById('finish-summary').innerHTML = `
+            <p>📋 MO: WH/MO/...</p>
+            <p>👤 Виконавець: ${SESSION.employee.name}</p>
+            <p>🔧 Операція: ${SESSION.workcenter.name}</p>
+            <p>📦 Серійників: ${SESSION.scannedSerials.length}</p>
+            <p>⏱ Час: ${Math.floor(duration/60)}год ${duration%60}хв</p>
+        `;
+        
+        document.getElementById('finish-status').className = 'status ok';
+        document.getElementById('finish-status').textContent = '✅ Збережено в Odoo';
+        
+    } catch(e) {
+        document.getElementById('finish-status').className = 'status error';
+        document.getElementById('finish-status').textContent = `❌ Помилка: ${e.message}`;
+    }
+}
+
+function newSession() {
+    SESSION = {
+        employee: null, operation: null, workcenter: null,
+        startTime: null, scannedSerials: [], qualityData: {},
+        timerInterval: null
+    };
+    showScreen('badge');
+    initBadgeScreen();
+}
+
+// ============================================
+// ІНІЦІАЛІЗАЦІЯ
+// ============================================
+window.onload = () => {
+    const saved = localStorage.getItem('odoo_config');
+    if (saved) {
+        const cfg = JSON.parse(saved);
+        document.getElementById('odoo-url').value = cfg.url || '';
+        document.getElementById('odoo-db').value = cfg.db || '';
+        document.getElementById('odoo-login').value = cfg.login || '';
+    }
+    
+    // Якщо є збережені налаштування — одразу на екран бейджа
+    if (saved && JSON.parse(saved).uid) {
+        Object.assign(CONFIG, JSON.parse(saved));
+        showScreen('badge');
+        initBadgeScreen();
+    }
+};
+</script>
+</body>
+</html>
